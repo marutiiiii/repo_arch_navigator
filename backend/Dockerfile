@@ -1,5 +1,12 @@
 # Use a lightweight official Python runtime
-FROM python:3.11-slim
+FROM node:22-bookworm-slim AS js-runtime
+WORKDIR /runtime
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
+FROM python:3.11-slim-bookworm
+COPY --from=js-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=js-runtime /runtime/node_modules /app/node_modules
 
 # Install system dependencies (Git is mandatory for GitPython)
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -26,4 +33,4 @@ EXPOSE 5000
 
 # Start server
 # Run with Gunicorn WSGI server and dynamic $PORT with 120s timeout for git clones
-CMD sh -c "gunicorn app:app --bind 0.0.0.0:${PORT:-5000} --workers 2 --timeout 120"
+CMD sh -c "gunicorn app:app --bind 0.0.0.0:${PORT:-5000} --workers 1 --threads 8 --timeout 180"

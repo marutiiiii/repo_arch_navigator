@@ -1,0 +1,5 @@
+{
+  "name": "navigator-analysis-runtime",
+  "private": true,
+  "dependencies": {"typescript": "5.8.3"}
+}

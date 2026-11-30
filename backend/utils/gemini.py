@@ -2,13 +2,11 @@ import os
 import time
 
 import requests
-from dotenv import load_dotenv
-
-load_dotenv()
+from config import positive_int
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-GEMINI_TIMEOUT = int(os.getenv("GEMINI_TIMEOUT", "60"))
+GEMINI_TIMEOUT = positive_int("GEMINI_TIMEOUT", 60)
 
 GEMINI_AVAILABLE = bool(GEMINI_API_KEY)
 

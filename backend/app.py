@@ -1,357 +1,175 @@
 import os
-from flask import Flask, request, jsonify, send_file
+import secrets
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from config import APP_ENV, JOB_WORKERS, JOB_CAPACITY, JOB_TIMEOUT, positive_int, GIT_DEPTH
+from pathlib import Path
+from flask import Flask, request, jsonify, redirect
 from flask_cors import CORS
-from utils.graph import build_graph_data
-from utils.explainer import generate_explanations
-from utils.chat import ask_repo, ask_code
-from utils.clone_repo import clone_repository
-from utils.parser import get_files, extract_dependencies
-from utils.logic import (
-    detect_entry_point,
-    calculate_importance,
-    tag_files,
-    find_dead_code,
-    build_file_tree,
-    detect_roles,
-    trace_flows,
-    find_circular_dependencies
-)
+from werkzeug.exceptions import HTTPException
+from utils import auth
+from utils.storage import acquire, get_snapshot, model_for, save, load, session_key, database
+from utils.analysis import analyze, DEFAULT_RULES, LIMITATIONS
 from utils.compatibility import analyze_compatibility
-from utils.git_diff import get_git_changes
 from utils.dead_code import analyze_dead_code
-from utils.environment import identify_environment
-from flask import redirect
-from utils.auth import (
-    get_github_login_url, handle_github_callback,
-    get_google_login_url, handle_google_callback,
-    get_current_user, FRONTEND_URL
-)
+from utils.git_diff import get_git_changes
+from utils.chat import ask_code
+from utils.repository_config import validate_rules
 
 app = Flask(__name__)
+production = APP_ENV == 'production'
+app.config.update(SECRET_KEY=session_key(), MAX_CONTENT_LENGTH=positive_int("MAX_REQUEST_BYTES", 64000), SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SECURE=production, SESSION_COOKIE_SAMESITE='None' if production else 'Lax')
+ORIGINS = {o.strip().rstrip('/') for o in os.getenv('CORS_ORIGINS', auth.FRONTEND_URL).split(',') if o.strip()}
+CORS(app, origins=list(ORIGINS), supports_credentials=True)
+pool = ThreadPoolExecutor(max_workers=JOB_WORKERS)
+slots = threading.BoundedSemaphore(JOB_CAPACITY)
 
-# Allow CORS from the configured frontend URL (Vercel or localhost)
-CORS(app, resources={
-    r"/*": {
-        "origins": [
-            FRONTEND_URL,
-            "http://localhost:8080",
-            "http://127.0.0.1:8080"
-        ],
-        "supports_credentials": True
-    }
-})
+@app.before_request
+def check_origin():
+    if request.method == 'POST' and not request.is_json:
+        return jsonify(error='Content-Type must be application/json.'), 415
+    if request.method == 'POST' and request.headers.get('Origin') and request.headers['Origin'] not in ORIGINS:
+        return jsonify(error='Origin is not allowed.'), 403
 
-# ─────────────────────────────────────────
-# Health check
-# ─────────────────────────────────────────
-@app.route('/health', methods=['GET'])
+@app.errorhandler(Exception)
+def error(exc):
+    if isinstance(exc, HTTPException): return jsonify(error=exc.description), exc.code
+    if isinstance(exc, ValueError): return jsonify(error=str(exc)), 400
+    app.logger.exception('Request failed')
+    return jsonify(error='The operation failed. Check the server log and configured services.'), 500
+
+def payload():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict): raise ValueError('Expected a JSON object.')
+    return data
+
+def rules_from(data):
+    return validate_rules(data.get('rules', DEFAULT_RULES))
+
+@app.get('/health')
 def health():
-    return jsonify({"status": "ok"}), 200
+    with database() as db:
+        db.execute('SELECT 1 FROM codemire.repositories LIMIT 1')
+    return jsonify(status='ok')
 
+@app.get('/capabilities')
+def capabilities():
+    from utils.gemini import GEMINI_AVAILABLE
+    return jsonify(languages=['Python', 'JavaScript', 'TypeScript'], ai_available=GEMINI_AVAILABLE, default_rules=DEFAULT_RULES, limitations=LIMITATIONS, git_depth=GIT_DEPTH)
 
-# ─────────────────────────────────────────
-# Auth endpoints
-# ─────────────────────────────────────────
-@app.route('/auth/github/login', methods=['GET'])
-def github_login():
-    return redirect(get_github_login_url())
+@app.get('/auth/<provider>/login')
+def login(provider): return redirect(auth.login_url(provider))
 
-@app.route('/auth/github/callback', methods=['GET'])
-def github_callback():
-    code = request.args.get('code')
-    if code:
-        handle_github_callback(code)
-    return redirect(FRONTEND_URL)
+@app.get('/auth/<provider>/callback')
+def callback(provider):
+    auth.callback(provider, request.args.get('code'), request.args.get('state'))
+    return redirect(auth.FRONTEND_URL)
 
-@app.route('/auth/google/login', methods=['GET'])
-def google_login():
-    return redirect(get_google_login_url())
+@app.get('/auth/me')
+def me(): return jsonify(auth.current_user())
 
-@app.route('/auth/google/callback', methods=['GET'])
-def google_callback():
-    code = request.args.get('code')
-    if code:
-        handle_google_callback(code)
-    return redirect(FRONTEND_URL)
+@app.post('/auth/logout')
+def logout(): auth.logout(); return jsonify(success=True)
 
-@app.route('/auth/me', methods=['GET'])
-def auth_me():
-    return jsonify(get_current_user()), 200
-
-@app.route('/auth/logout', methods=['POST'])
-def auth_logout():
-    user = get_current_user()
-    user["logged_in"] = False
-    user["profile"] = None
-    user["repos"] = []
-    user["provider"] = None
-    return jsonify({"success": True}), 200
-
-
-# ─────────────────────────────────────────
-# Main analysis endpoint
-# ─────────────────────────────────────────
-@app.route('/analyze', methods=['POST'])
+@app.post('/analyze')
 def analyze_repo():
+    data = payload(); rules = rules_from(data)
+    if not slots.acquire(blocking=False): return jsonify(error='Analysis capacity is full.'), 429
     try:
-        data = request.get_json(silent=True) or {}
-        repo_url = data.get("repo_url", "").strip()
+        info = acquire(data.get('repo_url', ''), refresh=True)
+        return jsonify(analyze(info, rules))
+    finally: slots.release()
 
-        if not repo_url:
-            return jsonify({"error": "repo_url is required"}), 400
-
-        # 1) Clone Statelessly
-        temp_dir, repo_path = clone_repository(repo_url)
-        if not repo_path:
-            return jsonify({"error": "Failed to clone repository"}), 500
-
-        # 2) Parse
-        files = get_files(repo_path)
-        if not files:
-            return jsonify({"error": "No source files found in the repository"}), 422
-
-        dependencies = extract_dependencies(files)
-
-        # 3) Feature Intelligence
-        entry      = detect_entry_point(files)
-        scores     = calculate_importance(files, dependencies)
-        tags       = tag_files(scores)
-        roles      = detect_roles(files)
-        flows      = trace_flows(files, dependencies)
-        dead       = find_dead_code(files, dependencies)
-        file_tree  = build_file_tree(files, repo_path)
-        graph_data = build_graph_data(files, dependencies, scores, tags, entry, repo_path)
-        circular   = find_circular_dependencies(files, dependencies)
-        environment_info = identify_environment(repo_path)
-
-        # 4) AI explanations — only run if caller requests it (?explain=true)
-        #    Skipped by default because Ollama can take 60+ seconds on large repos.
-        want_explain = request.args.get("explain", "false").lower() == "true"
-        if want_explain:
-            try:
-                explanations = generate_explanations(files, scores, entry)
-            except Exception:
-                explanations = {"file_explanations": {}, "learning_path": [], "project_summary": "AI unavailable."}
-        else:
-            explanations = {"file_explanations": {}, "learning_path": [], "project_summary": ""}
-
-        # 5) Build flat analysis list with short paths
-        def short(p):
-            return p.replace(repo_path, "").replace("\\", "/").lstrip("/")
-
-        analysis = [
-            {
-                "file":     short(f),
-                "score":    scores.get(f, 0),
-                "tag":      tags.get(f, "LOW"),
-                "role":     roles.get(f, "Backend"),
-                "is_entry": f == entry,
-                "is_dead":  f in dead,
-            }
-            for f in files
-        ]
-
-        # 6) Shorten paths in explanations
-        short_explanations = {
-            short(k): v
-            for k, v in explanations.get("file_explanations", {}).items()
-        }
-
-        return jsonify({
-            "repo_url":          repo_url,
-            "entry_point":       short(entry) if entry else None,
-            "total_files":       len(files),
-            "total_dependencies": len(dependencies),
-            "analysis":          analysis,
-            "flows":             [{ "name": flow["name"], "steps": [short(step) for step in flow["steps"]] } for flow in flows],
-            "file_tree":         file_tree,
-            "environment":       environment_info,
-            "circular_dependencies": [[short(step) for step in cycle] for cycle in circular],
-            "graph":             graph_data,
-            "explanations": {
-                "file_explanations": short_explanations,
-                "learning_path": [short(f) for f in explanations.get("learning_path", [])],
-                "project_summary": explanations.get("project_summary", ""),
-            },
-        }), 200
-
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-    finally:
-        if 'temp_dir' in locals() and temp_dir:
-            temp_dir.cleanup()
-
-
-# ─────────────────────────────────────────
-# Chat endpoint
-# ─────────────────────────────────────────
-@app.route('/chat', methods=['POST'])
-def chat():
+@app.post('/jobs')
+def start_job():
+    from utils.storage import canonical_url
+    data = payload(); url = canonical_url(data.get('repo_url', '')); rules = rules_from(data)
+    if not slots.acquire(blocking=False): return jsonify(error='Analysis queue is full. Try again shortly.'), 429
+    key = secrets.token_urlsafe(24)
     try:
-        data = request.get_json(silent=True) or {}
-        question     = data.get("question", "").strip()
-        explanations = data.get("explanations", {})
-
-        if not question:
-            return jsonify({"error": "question is required"}), 400
-
-        answer = ask_repo(question, explanations)
-        return jsonify({"answer": answer}), 200
-
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-# ─────────────────────────────────────────
-# Compatibility endpoint
-# ─────────────────────────────────────────
-@app.route('/compatibility', methods=['POST'])
-def compatibility():
-    try:
-        data = request.get_json(silent=True) or {}
-        repo_url = data.get("repo_url", "").strip()
-        if not repo_url:
-            return jsonify({"error": "repo_url is required"}), 400
-
-        temp_dir, repo_path = clone_repository(repo_url)
-        if not repo_path:
-            return jsonify({"error": "Failed to clone repo for compatibility check"}), 500
-
+        save('job', key, dict(status='queued', stage="queued", message='Waiting for analysis', created=time.time()))
+    except Exception:
+        slots.release()
+        raise
+    def work():
         try:
-            report = analyze_compatibility(repo_path)
-            return jsonify(report), 200
-        finally:
-            temp_dir.cleanup()
+            save('job', key, dict(status='running', stage="fetching", message='Fetching bounded repository history', created=time.time()))
+            info = acquire(url, refresh=True)
+            save('job', key, dict(status='running', stage="analyzing", message='Resolving dependencies and checking architecture', created=time.time()))
+            result = analyze(info, rules)
+            save('job', key, dict(status='complete', stage="complete", result=result, created=time.time()))
+        except Exception as exc:
+            app.logger.exception('Analysis job failed')
+            save('job', key, dict(status='failed', error=str(exc) if isinstance(exc, ValueError) else 'Analysis failed. Check server logs.', created=time.time()))
+        finally: slots.release()
+    try:
+        pool.submit(work)
+    except Exception:
+        slots.release()
+        save('job', key, dict(status='failed', error='Worker unavailable. Retry shortly.', created=time.time()))
+        raise
+    return jsonify(job_id=key), 202
 
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+@app.get('/jobs/<key>')
+def get_job(key):
+    job = load('job', key)
+    if not job: return jsonify(error='Job not found.'), 404
+    if job['status'] in {'queued', 'running'} and time.time() - job['created'] > JOB_TIMEOUT:
+        job.update(status='failed', error='Analysis timed out or the server restarted. Submit the repository again.')
+        save('job', key, job)
+    return jsonify(job)
 
+@app.post('/compatibility')
+def compatibility(): return jsonify(analyze_compatibility(get_snapshot(payload())['path']))
 
-# ─────────────────────────────────────────
-# Changes endpoint
-# ─────────────────────────────────────────
-@app.route('/changes', methods=['POST'])
+@app.post('/dead-code')
+def dead_code(): return jsonify(analyze_dead_code(model_for(get_snapshot(payload())['path'])))
+
+@app.post('/scan-history')
+def history():
+    from utils.storage import scan_history
+    return jsonify(scans=scan_history(payload().get('repo_url', '')))
+
+@app.post('/ownership')
+def ownership():
+    from utils.ownership import analyze_ownership
+    return jsonify(analyze_ownership(get_snapshot(payload())))
+
+@app.post('/changes')
 def changes():
-    try:
-        data = request.get_json(silent=True) or {}
-        repo_url = data.get("repo_url", "").strip()
-        if not repo_url:
-            return jsonify({"error": "repo_url is required"}), 400
+    data = payload(); return jsonify(get_git_changes(get_snapshot(data), data.get('base'), data.get('target'), rules_from(data)))
 
-        temp_dir, repo_path = clone_repository(repo_url)
-        if not repo_path:
-            return jsonify({"error": "Failed to clone repo for changes check"}), 500
+@app.post('/impact')
+def impact():
+    data = payload(); info = get_snapshot(data); model = model_for(info['path']); file = data.get('file')
+    if not isinstance(file, str) or file not in model.by_path: raise ValueError('Select a file from the analyzed snapshot.')
+    return jsonify(file=file, commit=info['commit'], impacts=model.impact({file}), limitations=LIMITATIONS)
 
-        try:
-            changes_data = get_git_changes(repo_path)
-            return jsonify(changes_data), 200
-        finally:
-            temp_dir.cleanup()
+@app.post('/architecture-rules')
+def architecture_rules():
+    data = payload(); info = get_snapshot(data)
+    return jsonify(violations=model_for(info['path']).rule_violations(rules_from(data)), commit=info['commit'])
 
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+@app.post('/ask')
+def ask():
+    data = payload(); question = data.get('question', '')
+    if not isinstance(question, str) or not 1 <= len(question.strip()) <= 4000: raise ValueError('Question must contain 1â€“4000 characters.')
+    mode = data.get('retrieval_mode', 'graph')
+    if mode not in {'keyword', 'graph'}: raise ValueError('Invalid retrieval mode.')
+    if not isinstance(data.get('history', []), list): raise ValueError('History must be a list.')
+    info = get_snapshot(data)
+    return jsonify(ask_code(question, model_for(info['path']), info, mode, data.get('history')))
 
-
-# ─────────────────────────────────────────
-# Advanced Ask the Code endpoint (RAG-powered)
-# ─────────────────────────────────────────
-@app.route('/ask', methods=['POST'])
-def ask_endpoint():
-    try:
-        data = request.get_json(silent=True) or {}
-        repo_url = data.get("repo_url", "").strip()
-        question = data.get("question", "").strip()
-
-        if not repo_url:
-            return jsonify({"error": "repo_url is required"}), 400
-        if not question:
-            return jsonify({"error": "question is required"}), 400
-
-        temp_dir, repo_path = clone_repository(repo_url)
-        if not repo_path:
-            return jsonify({"error": "Failed to clone repo for ask code"}), 500
-
-        try:
-            files = get_files(repo_path)
-            dependencies = extract_dependencies(files)
-            result = ask_code(question, repo_path, files, dependencies)
-            return jsonify(result), 200
-        finally:
-            temp_dir.cleanup()
-
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-# ─────────────────────────────────────────
-# Dead Code endpoint
-# ─────────────────────────────────────────
-@app.route('/dead-code', methods=['POST'])
-def dead_code():
-    try:
-        data = request.get_json(silent=True) or {}
-        repo_url = data.get("repo_url", "").strip()
-        if not repo_url:
-            return jsonify({"error": "repo_url is required"}), 400
-
-        temp_dir, repo_path = clone_repository(repo_url)
-        if not repo_path:
-            return jsonify({"error": "Failed to clone repo for dead-code analysis"}), 500
-
-        try:
-            files = get_files(repo_path)
-            dependencies = extract_dependencies(files)
-            report = analyze_dead_code(files, dependencies, repo_path)
-            return jsonify(report), 200
-        finally:
-            temp_dir.cleanup()
-
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-# ─────────────────────────────────────────
-# File Content endpoint (for dead-code preview)
-# ─────────────────────────────────────────
-@app.route('/file-content', methods=['POST'])
+@app.post('/file-content')
 def file_content():
-    try:
-        data = request.get_json(silent=True) or {}
-        repo_url  = data.get("repo_url", "").strip()
-        file_path = data.get("file_path", "").strip()
+    data = payload(); info = get_snapshot(data); root = Path(info['path']).resolve(); path = data.get('file_path', '')
+    if not isinstance(path, str): raise ValueError('Invalid file path.')
+    target = (root / path).resolve()
+    if not target.is_relative_to(root) or path not in model_for(info['path']).by_path: return jsonify(error='File is outside the indexed snapshot.'), 403
+    if not target.is_file(): return jsonify(error='File not found.'), 404
+    return jsonify(content=target.read_text(encoding='utf-8', errors='replace'), commit=info['commit'])
 
-        if not repo_url or not file_path:
-            return jsonify({"error": "repo_url and file_path are required"}), 400
-
-        temp_dir, repo_path = clone_repository(repo_url)
-        if not repo_path:
-            return jsonify({"error": "Failed to clone repo for file-content preview"}), 500
-
-        try:
-            # Resolve the absolute path, guard against path traversal
-            abs_file = os.path.normpath(os.path.join(repo_path, file_path))
-            if not abs_file.startswith(os.path.normpath(repo_path)):
-                return jsonify({"error": "Access denied"}), 403
-
-            if not os.path.isfile(abs_file):
-                return jsonify({"error": "File not found"}), 404
-
-            try:
-                with open(abs_file, "r", encoding="utf-8", errors="replace") as f:
-                    content = f.read()
-            except Exception as e:
-                return jsonify({"error": str(e)}), 500
-
-            return jsonify({"content": content}), 200
-        finally:
-            temp_dir.cleanup()
-
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-# ─────────────────────────────────────────
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
-    debug = os.environ.get("FLASK_ENV") != "production"
-    app.run(host="0.0.0.0", port=port, debug=debug)
+if __name__ == '__main__':
+    app.run(host=os.getenv('HOST', '127.0.0.1'), port=int(os.getenv('PORT', '5000')), debug=False)
