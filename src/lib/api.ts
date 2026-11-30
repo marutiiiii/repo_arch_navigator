@@ -1,23 +1,43 @@
-// Base URL of the Flask backend – set VITE_API_URL in .env / Vercel env vars
-const BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:5000";
+// Base URL of the Flask backend â€“ set VITE_API_URL in .env / Vercel env vars
+const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
+
+export interface Citation { id: string; path: string; start_line: number; end_line: number; commit: string; url: string }
+export interface ArchitectureRule { name: string; source: string; target: string }
+export interface Relationship { source: string; target: string | null; specifier: string; line: number; status: string; reason: string }
+export interface Violation extends Relationship { rule: string }
+export interface ImpactPath { file: string; path: string[]; depth: number; is_test: boolean; evidence_snapshot?: string }
+export interface Preferences { retrieval_mode: "graph" | "keyword"; rules: ArchitectureRule[] }
+export function validRules(rules: unknown): rules is ArchitectureRule[] {
+  return Array.isArray(rules) && rules.length <= 30 && rules.every(r => r && [r.name, r.source, r.target].every(v => typeof v === "string" && v.trim().length > 0 && v.length <= 200));
+}
+export function getPreferences(): Preferences {
+  try { const saved = JSON.parse(localStorage.getItem("navigator-preferences") || "null"); if (saved && validRules(saved.rules) && ["graph", "keyword"].includes(saved.retrieval_mode)) return saved; } catch { /* use defaults */ }
+  return { retrieval_mode: "graph", rules: [] };
+}
+let activeSnapshot: { repo_url: string; snapshot_id: string } | null = null;
+export function setActiveSnapshot(result: AnalysisResult | null) { activeSnapshot = result; }
+async function post<T>(endpoint: string, body: Record<string, unknown>): Promise<T> {
+  const snapshot = activeSnapshot?.repo_url.replace(/\/$/, "") === String(body.repo_url).replace(/\/$/, "") ? activeSnapshot.snapshot_id : undefined;
+  const response = await fetch(`${BASE_URL}${endpoint}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ snapshot_id: snapshot, ...body }) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
 
 export interface AskCodeResponse {
   answer: string;
   referenced_files: string[];
+  citations: Citation[];
+  status: string;
 }
 
 export interface FileAnalysis {
   file: string;
   score: number;
   tag: "HIGH" | "MEDIUM" | "LOW";
-  role?: "Frontend" | "Backend" | "Database" | "AI/ML" | "Config";
+  role?: string;
   is_entry: boolean;
   is_dead: boolean;
-}
-
-export interface WorkflowFlow {
-  name: string;
-  steps: string[];
 }
 
 export interface GraphNode {
@@ -44,18 +64,22 @@ export interface FileTreeNode {
 
 export interface AnalysisResult {
   repo_url: string;
+  snapshot_id: string;
+  commit: string;
+  entry_points: string[];
+  relationships: Relationship[];
+  unresolved_imports: Relationship[];
+  warnings: { file: string; line: number; message: string }[];
+  circular_dependencies: string[][];
+  architecture_violations: Violation[];
+  limitations: string[];
   entry_point: string | null;
   total_files: number;
   total_dependencies: number;
   analysis: FileAnalysis[];
-  flows?: WorkflowFlow[];
   file_tree: FileTreeNode[];
   graph: { nodes: GraphNode[]; edges: GraphEdge[] };
-  explanations: {
-    file_explanations: Record<string, string>;
-    learning_path: string[];
-    project_summary: string;
-  };
+  schema_version: number;
 }
 
 export interface CompatibilityReport {
@@ -73,13 +97,15 @@ export interface DeadSnippet {
   end_lineno: number;
   lines: number;
   is_private: boolean;
-  confidence: number;
+  confidence: string;
+  reason: string;
 }
 
 export interface DeadFile {
   file: string;
   lines: number;
-  confidence: number;
+  confidence: string;
+  reason: string;
 }
 
 export interface DeadCodeReport {
@@ -93,6 +119,14 @@ export interface DeadCodeReport {
 }
 
 export interface ChangeAnalysis {
+  architecture_timeline: {commit: string; files: number; dependencies: number; cycles: number; violations: number}[];
+  recommended_tests: {file: string; reason: string; evidence: ImpactPath[]}[];
+  base_commit: string | null;
+  target_commit: string;
+  changed_files: string[];
+  impacts: { file: string; is_test: boolean; evidence: ImpactPath[] }[];
+  new_cycles: string[][];
+  limitations: string[];
   commit: {
     message: string;
     author: string;
@@ -104,8 +138,6 @@ export interface ChangeAnalysis {
     modified: number;
   };
   diff_raw: string;
-  before_content: string;
-  after_content: string;
 }
 
 export async function checkHealth(): Promise<boolean> {
@@ -118,117 +150,48 @@ export async function checkHealth(): Promise<boolean> {
   }
 }
 
-export async function analyzeRepo(repoUrl: string): Promise<AnalysisResult> {
-  const res = await fetch(`${BASE_URL}/analyze`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repo_url: repoUrl }),
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: "Unknown error" }));
-    throw new Error(err.error ?? `HTTP ${res.status}`);
+export async function analyzeRepo(repoUrl: string, onProgress?: (message: string) => void): Promise<AnalysisResult> {
+  const { job_id } = await post<{ job_id: string }>("/jobs", { repo_url: repoUrl, rules: getPreferences().rules });
+  for (let attempt = 0; attempt < 180; attempt++) {
+    const res = await fetch(`${BASE_URL}/jobs/${job_id}`);
+    const job = await res.json();
+    if (!res.ok || job.status === "failed") throw new Error(job.error || "Analysis failed");
+    onProgress?.(job.message || "Analysis complete");
+    if (job.status === "complete") { setActiveSnapshot(job.result); return job.result; }
+    await new Promise(resolve => setTimeout(resolve, 1500));
   }
-
-  return res.json();
+  throw new Error("Analysis timed out. Try again.");
 }
-
-export async function chatWithRepo(
-  question: string,
-  explanations: AnalysisResult["explanations"]
-): Promise<string> {
-  const res = await fetch(`${BASE_URL}/chat`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, explanations }),
-  });
-
-  if (!res.ok) {
-    throw new Error("Chat request failed");
-  }
-
-  const data = await res.json();
-  return data.answer ?? "";
+export const getCompatibility = (repoUrl: string) => post<CompatibilityReport>("/compatibility", { repo_url: repoUrl });
+export const getDeadCode = (repoUrl: string) => post<DeadCodeReport>("/dead-code", { repo_url: repoUrl });
+export const getChanges = (repoUrl: string, base?: string, target?: string) => post<ChangeAnalysis>("/changes", { repo_url: repoUrl, rules: getPreferences().rules, base: base || undefined, target: target || undefined });
+export const askCode = (repoUrl: string, question: string, history: {role: string; content: string}[] = []) => post<AskCodeResponse>("/ask", { repo_url: repoUrl, question, history, retrieval_mode: getPreferences().retrieval_mode });
+export async function getFileContent(repoUrl: string, filePath: string): Promise<string> {
+  return (await post<{ content: string }>("/file-content", { repo_url: repoUrl, file_path: filePath })).content;
 }
+export const getImpact = (repoUrl: string, file: string) => post<{ impacts: ImpactPath[] }>("/impact", { repo_url: repoUrl, file });
+export const checkRules = (repoUrl: string, rules: ArchitectureRule[]) => post<{ violations: Violation[] }>("/architecture-rules", { repo_url: repoUrl, rules });
 
-export async function getCompatibility(repoUrl: string): Promise<CompatibilityReport> {
-  const res = await fetch(`${BASE_URL}/compatibility`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repo_url: repoUrl }),
-  });
+export interface ScanSummary { scanned_at: number; commit: string; snapshot_id: string; files: number; dependencies: number; cycles: number; violations: number; rules: ArchitectureRule[] }
+export const getScanHistory = (repoUrl: string) => post<{scans: ScanSummary[]}>("/scan-history", {repo_url:repoUrl});
 
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: "Unknown error" }));
-    throw new Error(err.error ?? `HTTP ${res.status}`);
-  }
-
-  return res.json();
+export interface OwnershipContributorShare { name: string; activity: number; share: number }
+export interface OwnershipModule {
+  module: string; contributors: OwnershipContributorShare[]; contributor_count: number;
+  file_touches: number; commits: number; churn_lines: number; concentration: number;
+  bus_factor: number; architectural_importance: number; hotspot_score: number;
+  hotspot_factors: { activity: number; churn: number; importance: number; concentration: number };
 }
-
-export async function getChanges(repoUrl: string): Promise<ChangeAnalysis> {
-  const res = await fetch(`${BASE_URL}/changes`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repo_url: repoUrl }),
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: "Unknown error" }));
-    throw new Error(err.error ?? `HTTP ${res.status}`);
-  }
-
-  return res.json();
+export interface OwnershipReport {
+  commit: string;
+  coverage: { requested_since: string; requested_until: string; oldest_available_commit: string | null;
+    oldest_inspected_commit: string | null; actual_since: string | null; complete: boolean; commit_limit_reached: boolean;
+    commits_inspected: number; file_events: number };
+  summary: { active_contributors: number; concentrated_modules: number; high_risk_hotspots: number; estimated_bus_factor: number };
+  modules: OwnershipModule[]; hotspots: OwnershipModule[];
+  contributors: { name: string; file_touches: number;
+    modules: { module: string; file_touches: number; files: {file: string; touches: number}[] }[];
+    recent_changes: {file: string; module: string; commit: string; date: string; lines_changed: number}[] }[];
+  methodology: { activity: string; concentration: string; bus_factor: string; hotspot: string; limitations: string[] };
 }
-
-export async function askCode(
-  repoUrl: string,
-  question: string
-): Promise<AskCodeResponse> {
-  const res = await fetch(`${BASE_URL}/ask`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repo_url: repoUrl, question }),
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: "Unknown error" }));
-    throw new Error(err.error ?? `HTTP ${res.status}`);
-  }
-
-  return res.json();
-}
-
-export async function getDeadCode(repoUrl: string): Promise<DeadCodeReport> {
-  const res = await fetch(`${BASE_URL}/dead-code`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repo_url: repoUrl }),
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: "Unknown error" }));
-    throw new Error(err.error ?? `HTTP ${res.status}`);
-  }
-
-  return res.json();
-}
-
-export async function getFileContent(
-  repoUrl: string,
-  filePath: string
-): Promise<string> {
-  const res = await fetch(`${BASE_URL}/file-content`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repo_url: repoUrl, file_path: filePath }),
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: "Unknown error" }));
-    throw new Error(err.error ?? `HTTP ${res.status}`);
-  }
-
-  const data = await res.json();
-  return data.content ?? "";
-}
+export const getOwnership = (repoUrl: string) => post<OwnershipReport>("/ownership", { repo_url: repoUrl });

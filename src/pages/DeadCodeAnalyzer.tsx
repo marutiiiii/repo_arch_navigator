@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { SectionHeader } from "@/components/SectionHeader";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getDeadCode, getFileContent, DeadCodeReport, DeadSnippet, DeadFile } from "@/lib/api";
@@ -25,18 +24,8 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 // ─────────────────────────────────────────────────────────────
 // Confidence badge
 // ─────────────────────────────────────────────────────────────
-function ConfidenceBadge({ value }: { value: number }) {
-  const color =
-    value >= 85
-      ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
-      : value >= 60
-      ? "bg-amber-500/15 text-amber-400 border-amber-500/30"
-      : "bg-blue-500/15 text-blue-400 border-blue-500/30";
-  return (
-    <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${color}`}>
-      {value}% confident
-    </span>
-  );
+function ConfidenceBadge({ value }: { value: string }) {
+  return <span className="rounded border px-2 py-0.5 text-[10px] text-amber-400">{value === "review" ? "Manual review" : value}</span>;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -99,8 +88,8 @@ function CodeViewer({
       <div className="bg-card/80 px-3 py-1.5 border-b border-border/60 flex items-center justify-between">
         <span className="text-[10px] text-muted-foreground">
           {focusRange && highlightStart !== undefined
-            ? `Lines ${highlightStart}–${highlightEnd} · ${highlightEnd! - highlightStart! + 1} dead lines`
-            : `${total} lines total — entire file is unreachable`}
+            ? `Lines ${highlightStart}–${highlightEnd} · ${highlightEnd! - highlightStart! + 1} candidate lines`
+            : `${total} lines total — no recognized entry-point path`}
         </span>
         {startIdx > 0 && (
           <span className="text-[10px] text-muted-foreground italic">… {startIdx} lines above …</span>
@@ -120,10 +109,10 @@ function CodeViewer({
                 key={lineNo}
                 className={`flex items-stretch ${isHighlighted ? highlightBg : ""}`}
               >
-                <span className="select-none w-10 shrink-0 text-right pr-3 py-0.5 text-muted-foreground/50 border-r border-border/30 bg-black/20">
+                <span className="select-none w-10 shrink-0 text-right pr-3 py-0.5 text-gray-400 border-r border-white/10 bg-black/20">
                   {lineNo}
                 </span>
-                <pre className="px-3 py-0.5 text-foreground/85 whitespace-pre-wrap break-all min-w-0">
+                <pre className="px-3 py-0.5 text-gray-100 whitespace-pre-wrap break-all min-w-0">
                   {line || " "}
                 </pre>
               </div>
@@ -176,7 +165,7 @@ function DeadFileRow({ item, repoUrl }: { item: DeadFile; repoUrl: string }) {
         </div>
         <div className="flex items-center gap-2 ml-3 shrink-0">
           <span className="text-[10px] text-muted-foreground">{item.lines} lines</span>
-          <ConfidenceBadge value={item.confidence} />
+          <span title={item.reason}><ConfidenceBadge value={item.confidence} /></span>
         </div>
       </button>
 
@@ -246,7 +235,7 @@ function DeadSnippetRow({ item, repoUrl }: { item: DeadSnippet; repoUrl: string 
         </div>
         <div className="flex items-center gap-2 ml-3 shrink-0">
           <span className="text-[10px] text-muted-foreground">{item.lines} lines</span>
-          <ConfidenceBadge value={item.confidence} />
+          <span title={item.reason}><ConfidenceBadge value={item.confidence} /></span>
         </div>
       </button>
 
@@ -293,12 +282,12 @@ function StatCard({
   color: string;
 }) {
   return (
-    <div className={`rounded-xl border p-4 ${color}`}>
-      <div className="flex items-center gap-2 mb-1">
-        <Icon className="h-4 w-4" />
-        <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">{label}</span>
+    <div className={`rounded-md border p-3 font-mono ${color}`}>
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <span className="text-[10px] uppercase font-mono text-muted-foreground">{label}</span>
+        <Icon className="h-3.5 w-3.5 opacity-70" />
       </div>
-      <p className="text-2xl font-bold">{value}</p>
+      <p className="text-xl font-bold">{value}</p>
     </div>
   );
 }
@@ -334,8 +323,8 @@ const DeadCodeAnalyzer = () => {
   return (
     <div className="space-y-6 pb-10">
       <SectionHeader
-        title="Dead Code Analyzer"
-        description="Detect unreachable files and unused functions/classes. Click any row to preview the dead code inline."
+        title="Potentially Unused Code"
+        description="Review files and top-level declarations with no recognized static usage. Dynamic and external usage may be missed."
       />
 
       {/* Repo selector */}
@@ -397,68 +386,68 @@ const DeadCodeAnalyzer = () => {
       {report && (
         <div className="space-y-6 animate-fade-in">
           {/* Summary stats */}
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
             <StatCard
               icon={FileX2}
-              label="Dead Files"
+              label="Candidate Files"
               value={report.summary.dead_files}
-              color="border-red-500/30 bg-red-500/5 text-red-400"
+              color="border-rose-500/30 bg-rose-500/5 text-rose-400"
             />
             <StatCard
               icon={Code2}
-              label="Dead Snippets"
+              label="Candidate Declarations"
               value={report.summary.dead_snippets}
               color="border-amber-500/30 bg-amber-500/5 text-amber-400"
             />
             <StatCard
               icon={BarChart3}
-              label="Lines Recoverable"
+              label="Candidate Lines"
               value={report.summary.total_lines_recoverable.toLocaleString()}
-              color="border-primary/30 bg-primary/5 text-primary"
+              color="border-border bg-card text-foreground"
             />
           </div>
 
           {report.summary.dead_files === 0 && report.summary.dead_snippets === 0 && (
-            <div className="flex items-center gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-400">
+            <div className="flex items-center gap-2.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-400 font-mono">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
-              No dead code detected in this repository. 🎉
+              No unused-code candidates found within the supported analysis scope.
             </div>
           )}
 
           {/* Tabs */}
           {(report.summary.dead_files > 0 || report.summary.dead_snippets > 0) && (
-            <Card className="border-border/60">
-              <CardHeader className="pb-0 pt-4 px-4">
-                <div className="flex items-center gap-1 border-b border-border/60 pb-3">
+            <Card className="border-border bg-card">
+              <CardHeader className="pb-0 pt-3 px-3.5">
+                <div className="flex items-center gap-1 border-b border-border pb-2.5">
                   <button
                     id="tab-dead-files"
                     onClick={() => setActiveTab("files")}
-                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-mono font-medium transition-colors ${
                       activeTab === "files"
-                        ? "bg-primary/10 text-primary"
+                        ? "bg-muted text-foreground"
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
                     <FileX2 className="h-3.5 w-3.5" />
-                    Dead Files
-                    <Badge variant="secondary" className="ml-1 text-[9px] h-4 px-1.5">
+                    Candidate Files
+                    <span className="ml-1 text-[10px] font-mono px-1 py-0.2 rounded border border-border bg-card text-muted-foreground">
                       {report.summary.dead_files}
-                    </Badge>
+                    </span>
                   </button>
                   <button
                     id="tab-dead-snippets"
                     onClick={() => setActiveTab("snippets")}
-                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-mono font-medium transition-colors ${
                       activeTab === "snippets"
-                        ? "bg-primary/10 text-primary"
+                        ? "bg-muted text-foreground"
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
                     <Code2 className="h-3.5 w-3.5" />
                     Unused Snippets
-                    <Badge variant="secondary" className="ml-1 text-[9px] h-4 px-1.5">
+                    <span className="ml-1 text-[10px] font-mono px-1 py-0.2 rounded border border-border bg-card text-muted-foreground">
                       {report.summary.dead_snippets}
-                    </Badge>
+                    </span>
                   </button>
                 </div>
               </CardHeader>
@@ -467,7 +456,7 @@ const DeadCodeAnalyzer = () => {
                 {activeTab === "files" && (
                   <div className="space-y-2">
                     {report.dead_files.length === 0 ? (
-                      <p className="text-xs text-muted-foreground py-4 text-center">No dead files detected.</p>
+                      <p className="text-xs text-muted-foreground py-4 text-center">No unused-file candidates found.</p>
                     ) : (
                       <ScrollArea className="h-[520px] pr-2">
                         <div className="space-y-2">
@@ -508,7 +497,7 @@ const DeadCodeAnalyzer = () => {
             <Package className="h-3.5 w-3.5 mt-0.5 shrink-0" />
             <span>
               Dead file detection uses import-graph reachability. Snippet detection uses AST analysis (Python) and export scanning (JS/TS).
-              Click any row to view the dead code inline. Dynamic imports may cause false positives.
+              Click any row to view the candidate source inline. Dynamic imports may cause false positives.
             </span>
           </div>
         </div>

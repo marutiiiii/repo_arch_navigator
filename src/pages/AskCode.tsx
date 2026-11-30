@@ -1,21 +1,19 @@
 import { useRef, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  Bot, User, Send, Loader2, Sparkles, FileCode,
-  ChevronDown, ChevronUp, Trash2, ArrowLeft,
+  Bot, User, Send, Loader2, FileCode,
+  ChevronDown, ChevronUp, Trash2, ArrowLeft, Terminal
 } from "lucide-react";
 import { SectionHeader } from "@/components/SectionHeader";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/states/EmptyState";
 import { useRepoAnalysis } from "@/context/RepoAnalysisContext";
 import { askCode } from "@/lib/api";
 import type { ChatMessage } from "@/context/RepoAnalysisContext";
 import { cn } from "@/lib/utils";
 
-// ── Suggested questions generated from the repo structure ──────────────────
 function buildSuggestions(
   entryPoint: string | null,
   totalFiles: number,
@@ -24,9 +22,9 @@ function buildSuggestions(
   const chips: string[] = [
     "How is this project structured overall?",
     "What does the entry point do?",
-    "Which are the most important files and why?",
-    "Are there any dead code files I should remove?",
-    "How are dependencies between modules organized?",
+    "Which are the most critical files and why?",
+    "Are there any circular dependencies?",
+    "How are frontend and backend decoupled?",
   ];
 
   if (entryPoint) {
@@ -38,7 +36,6 @@ function buildSuggestions(
   return chips;
 }
 
-// ── Markdown-like code block renderer (no extra deps) ──────────────────────
 function MessageContent({ content }: { content: string }) {
   const parts = content.split(/(```[\s\S]*?```)/g);
   return (
@@ -51,10 +48,10 @@ function MessageContent({ content }: { content: string }) {
           return (
             <pre
               key={i}
-              className="overflow-x-auto rounded-lg border border-border bg-foreground/[0.04] p-3 font-mono text-xs text-foreground"
+              className="overflow-x-auto rounded border border-border bg-muted/40 p-3 font-mono text-xs text-foreground"
             >
               {lang && (
-                <span className="mb-1 block text-[10px] uppercase tracking-wider text-muted-foreground">
+                <span className="mb-1 block text-[10px] uppercase font-mono text-muted-foreground border-b border-border/50 pb-1">
                   {lang}
                 </span>
               )}
@@ -63,7 +60,7 @@ function MessageContent({ content }: { content: string }) {
           );
         }
         return (
-          <p key={i} className="whitespace-pre-wrap">
+          <p key={i} className="whitespace-pre-wrap text-sm text-foreground/90 leading-relaxed">
             {part}
           </p>
         );
@@ -72,14 +69,15 @@ function MessageContent({ content }: { content: string }) {
   );
 }
 
-// ── Referenced files collapsible ───────────────────────────────────────────
 function ReferencedFiles({ files }: { files: string[] }) {
   const [open, setOpen] = useState(false);
   if (!files || files.length === 0) return null;
   return (
-    <div className="mt-3 rounded-lg border border-border/50 bg-muted/30">
+    <div className="mt-2 rounded border border-border bg-muted/30">
       <button
-        className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+        type="button"
+        aria-expanded={open}
+        className="flex w-full items-center justify-between px-3 py-2 text-sm text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={() => setOpen(!open)}
       >
         <span className="flex items-center gap-1.5">
@@ -89,9 +87,9 @@ function ReferencedFiles({ files }: { files: string[] }) {
         {open ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
       </button>
       {open && (
-        <div className="border-t border-border/50 px-3 py-2 space-y-1">
+        <div className="border-t border-border px-3 py-1.5 space-y-1">
           {files.map((f) => (
-            <div key={f} className="font-mono text-[10px] text-primary">
+            <div key={f} className="break-all font-mono text-xs text-foreground">
               {f}
             </div>
           ))}
@@ -101,22 +99,15 @@ function ReferencedFiles({ files }: { files: string[] }) {
   );
 }
 
-// ── Main page ──────────────────────────────────────────────────────────────
 const AskCode = () => {
-  const navigate = useNavigate();
   const { result, chatHistory, setChatHistory } = useRepoAnalysis();
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-
-  const suggestions = result
-    ? buildSuggestions(
-        result.entry_point,
-        result.total_files,
-        result.analysis.filter((f) => f.tag === "HIGH")
-      )
-    : [];
+  const navigate = useNavigate();
+  const activeSnapshot = useRef(result?.snapshot_id);
+  activeSnapshot.current = result?.snapshot_id;
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -124,58 +115,70 @@ const AskCode = () => {
     }
   }, [chatHistory, loading]);
 
-  const sendMessage = async (text?: string) => {
-    const question = (text ?? input).trim();
-    if (!question || !result) return;
-    setInput("");
+  const highFiles = result?.analysis.filter((f) => f.tag === "HIGH") ?? [];
+  const suggestions = buildSuggestions(
+    result?.entry_point ?? null,
+    result?.total_files ?? 0,
+    highFiles
+  );
 
+  async function sendMessage(textToSend?: string) {
+    const text = (textToSend ?? input).trim();
+    if (!text || !result || loading) return;
+    const requestSnapshot = result.snapshot_id;
+
+    setInput("");
     const userMsg: ChatMessage = {
       role: "user",
-      content: question,
-      timestamp: Date.now(),
+      content: text,
+      timestamp: new Date().toISOString(),
     };
     setChatHistory((prev) => [...prev, userMsg]);
     setLoading(true);
 
     try {
-      const response = await askCode(result.repo_url, question);
+      const historyPayload = chatHistory.slice(-8).map((m) => ({
+        role: m.role === "user" ? ("user" as const) : ("ai" as const),
+        content: m.content,
+      }));
+
+      const res = await askCode(result.repo_url, text, historyPayload);
+      if (activeSnapshot.current !== requestSnapshot) return;
       const aiMsg: ChatMessage = {
         role: "ai",
-        content: response.answer,
-        referenced_files: response.referenced_files,
-        timestamp: Date.now(),
+        content: res.answer,
+        timestamp: new Date().toISOString(),
+        referenced_files: res.referenced_files,
+        citations: res.citations,
       };
       setChatHistory((prev) => [...prev, aiMsg]);
     } catch (e: unknown) {
       const errMsg: ChatMessage = {
         role: "ai",
-        content: e instanceof Error ? e.message : "Error communicating with Gemini.",
-        timestamp: Date.now(),
+        content: `Error: ${e instanceof Error ? e.message : "Failed to get a response."}`,
+        timestamp: new Date().toISOString(),
       };
       setChatHistory((prev) => [...prev, errMsg]);
     } finally {
       setLoading(false);
       textareaRef.current?.focus();
     }
-  };
+  }
 
   if (!result) {
     return (
-      <div className="space-y-6">
-        <SectionHeader title="Ask the Code" description="Natural language queries about your repository." />
-        <Card className="border-border/60">
-          <CardContent className="p-8">
-            <EmptyState
-              icon={Bot}
-              title="No repository analyzed yet"
-              description="Go to the Dashboard, analyze a repository, then come back here to ask questions about it."
-            />
-            <div className="mt-6 flex justify-center">
-              <Button onClick={() => navigate("/")} className="bg-gradient-primary hover:opacity-90">
-                <ArrowLeft className="mr-2 h-4 w-4" /> Go to Dashboard
-              </Button>
-            </div>
-          </CardContent>
+      <div className="flex flex-col items-center justify-center min-h-[500px]">
+        <Card className="border-border bg-card max-w-md w-full p-6 text-center">
+          <EmptyState
+            icon={Terminal}
+            title="No repository analyzed yet"
+            description="Analyze a repository on the Dashboard first to interact with the architecture copilot."
+          />
+          <div className="mt-4 flex justify-center">
+            <Button onClick={() => navigate("/")} className="h-8 px-3 text-xs font-mono bg-foreground text-background hover:bg-foreground/90">
+              <ArrowLeft className="mr-1.5 h-3.5 w-3.5" /> Go to Dashboard
+            </Button>
+          </div>
         </Card>
       </div>
     );
@@ -184,53 +187,45 @@ const AskCode = () => {
   return (
     <div className="flex flex-col space-y-4 h-[calc(100vh-7rem)]">
       <SectionHeader
-        title="Ask the Code"
-        description={`Powered by Google Gemini · ${result.repo_url.split("/").slice(-2).join("/")}`}
+        title="Architecture Copilot"
+        description={`Context: ${result.repo_url.split("/").slice(-2).join("/")} (${result.total_files} files indexed)`}
         actions={
-          <>
-            <Badge variant="secondary" className="text-[10px]">
-              {result.total_files} files indexed
-            </Badge>
-            {chatHistory.length > 0 && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setChatHistory([])}
-              >
-                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                Clear Chat
-              </Button>
-            )}
-          </>
+          chatHistory.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setChatHistory([])}
+              className="h-7 text-xs font-mono"
+            >
+              <Trash2 className="mr-1.5 h-3 w-3" />
+              Clear
+            </Button>
+          )
         }
       />
 
-      {/* Chat area */}
-      <Card className="flex flex-col flex-1 overflow-hidden border-border/60 min-h-0">
-        {/* Messages */}
-        <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-5 min-h-0">
+      {/* Chat terminal */}
+      <Card className="flex flex-col flex-1 overflow-hidden border-border bg-card min-h-0">
+        <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4 min-h-0">
           {chatHistory.length === 0 && (
-            <div className="flex flex-col items-center justify-center h-full gap-6 py-12">
-              {/* Welcome hero */}
-              <div className="flex flex-col items-center text-center max-w-md gap-3">
-                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-                  <Bot className="h-7 w-7" />
-                </div>
-                <h3 className="text-lg font-semibold text-foreground">Ask anything about the codebase</h3>
-                <p className="text-sm text-muted-foreground">
-                  I read the actual source files and answer based on real code — not guesses.
+            <div className="flex flex-col items-center justify-center h-full gap-5 py-8 text-center max-w-lg mx-auto">
+              <div className="flex h-10 w-10 items-center justify-center rounded-md border border-border bg-muted">
+                <Terminal className="h-5 w-5 text-foreground" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-foreground font-mono">Codebase Architecture Assistant</h3>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Answers questions using the AST graph, file trees, and real source context.
                 </p>
               </div>
 
-              {/* Suggested questions */}
-              <div className="flex flex-wrap gap-2 justify-center max-w-2xl">
+              <div className="flex flex-wrap gap-1.5 justify-center">
                 {suggestions.map((s) => (
                   <button
                     key={s}
                     onClick={() => sendMessage(s)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card/80 px-4 py-2 text-xs font-medium text-muted-foreground hover:text-foreground hover:border-primary/40 hover:bg-primary/5 transition-all duration-150"
+                    className="rounded border border-border bg-muted/40 hover:bg-muted px-2.5 py-1 text-xs font-mono text-muted-foreground hover:text-foreground transition-colors"
                   >
-                    <Sparkles className="h-3 w-3 text-primary shrink-0" />
                     {s}
                   </button>
                 ))}
@@ -241,79 +236,61 @@ const AskCode = () => {
           {chatHistory.map((msg, i) => (
             <div
               key={i}
-              className={cn("flex gap-3", msg.role === "user" ? "flex-row-reverse" : "flex-row")}
+              className={cn("flex gap-2.5", msg.role === "user" ? "flex-row-reverse" : "flex-row")}
             >
-              {/* Avatar */}
               <div
                 className={cn(
-                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm mt-0.5",
+                  "flex h-6 w-6 shrink-0 items-center justify-center rounded text-xs font-mono mt-0.5",
                   msg.role === "ai"
-                    ? "bg-primary/15 text-primary"
-                    : "bg-muted text-muted-foreground"
+                    ? "bg-foreground text-background"
+                    : "bg-muted text-muted-foreground border border-border"
                 )}
               >
-                {msg.role === "ai" ? <Bot className="h-4 w-4" /> : <User className="h-4 w-4" />}
+                {msg.role === "ai" ? <Terminal className="h-3.5 w-3.5" /> : <User className="h-3.5 w-3.5" />}
               </div>
 
-              {/* Bubble */}
-              <div className={cn("max-w-[75%]", msg.role === "user" ? "items-end" : "items-start")}>
+              <div className={cn("max-w-[80%]", msg.role === "user" ? "items-end" : "items-start")}>
                 <div
                   className={cn(
-                    "rounded-2xl px-4 py-3",
+                    "rounded-md px-3.5 py-2.5 border text-xs",
                     msg.role === "user"
-                      ? "bg-primary text-primary-foreground rounded-tr-sm"
-                      : "bg-muted text-foreground rounded-tl-sm border border-border/50"
+                      ? "bg-muted text-foreground border-border"
+                      : "bg-card text-foreground border-border"
                   )}
                 >
                   {msg.role === "ai" ? (
                     <MessageContent content={msg.content} />
                   ) : (
-                    <p className="text-sm leading-relaxed">{msg.content}</p>
+                    <p className="text-xs leading-relaxed font-mono">{msg.content}</p>
                   )}
                 </div>
                 {msg.role === "ai" && msg.referenced_files && (
                   <ReferencedFiles files={msg.referenced_files} />
                 )}
-                <p className="mt-1 text-[10px] text-muted-foreground px-1">
-                  {new Date(msg.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                </p>
+                {msg.citations && msg.citations.length > 0 && <div className="mt-2 space-y-1 text-xs">
+                  <p className="text-muted-foreground">Retrieved source evidence · verify claims against these lines</p>
+                  {msg.citations.map(c => <a key={c.id} className="block underline" href={c.url} target="_blank" rel="noreferrer">[{c.id}] {c.path}:{c.start_line}–{c.end_line} · {c.commit.slice(0, 8)}</a>)}
+                </div>}
               </div>
             </div>
           ))}
 
           {loading && (
-            <div className="flex gap-3">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-                <Bot className="h-4 w-4" />
+            <div className="flex gap-2.5">
+              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-foreground text-background text-xs">
+                <Terminal className="h-3.5 w-3.5" />
               </div>
-              <div className="rounded-2xl rounded-tl-sm border border-border/50 bg-muted px-4 py-3">
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Reading the code and thinking…
-                </div>
+              <div className="rounded-md border border-border bg-card px-3.5 py-2 text-xs font-mono text-muted-foreground flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-foreground" />
+                Analyzing repository AST and thinking...
               </div>
             </div>
           )}
         </div>
 
         {/* Input bar */}
-        <div className="border-t border-border/60 bg-card/50 p-4">
-          {/* Inline suggestions when chat has started */}
-          {chatHistory.length > 0 && (
-            <div className="mb-3 flex flex-wrap gap-1.5">
-              {suggestions.slice(0, 3).map((s) => (
-                <button
-                  key={s}
-                  onClick={() => sendMessage(s)}
-                  className="rounded-full border border-border/60 bg-muted/50 px-3 py-1 text-[10px] text-muted-foreground hover:text-foreground hover:border-primary/40 transition-all"
-                >
-                  {s.length > 40 ? s.slice(0, 38) + "…" : s}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="flex gap-3 items-end">
+        <div className="border-t border-border bg-card p-3">
+          <div className="flex gap-2 items-end">
             <Textarea
               ref={textareaRef}
               id="ask-code-input"
@@ -325,22 +302,22 @@ const AskCode = () => {
                   sendMessage();
                 }
               }}
-              placeholder="Ask anything about this codebase… (Enter to send, Shift+Enter for newline)"
-              className="min-h-[56px] max-h-[140px] resize-none bg-card text-sm"
-              rows={2}
+              placeholder="Ask questions about this repository... (Enter to send, Shift+Enter for newline)"
+              className="min-h-[44px] max-h-[120px] resize-none bg-muted/40 border-border font-mono text-xs focus-visible:ring-1 focus-visible:ring-zinc-500"
+              rows={1}
               disabled={loading}
             />
             <Button
               id="ask-send-btn"
-              size="icon"
-              className="h-14 w-14 shrink-0 rounded-xl bg-gradient-primary hover:opacity-90 shadow-glow"
+              size="sm"
+              className="h-10 px-3 bg-foreground text-background hover:bg-foreground/90 shrink-0 font-mono text-xs"
               onClick={() => sendMessage()}
               disabled={loading || !input.trim()}
             >
               {loading ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <Send className="h-5 w-5" />
+                <Send className="h-3.5 w-3.5" />
               )}
             </Button>
           </div>

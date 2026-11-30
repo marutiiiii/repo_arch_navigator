@@ -1,31 +1,27 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
-import { Toaster as Sonner } from "@/components/ui/sonner";
-import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppLayout } from "./layouts/AppLayout";
-import Dashboard from "./pages/Dashboard.tsx";
-import RepositoryAnalysis from "./pages/RepositoryAnalysis.tsx";
-import Compatibility from "./pages/Compatibility.tsx";
-import ChangeAnalyzer from "./pages/ChangeAnalyzer.tsx";
-import AskCode from "./pages/AskCode.tsx";
-import Settings from "./pages/Settings.tsx";
-import NotFound from "./pages/NotFound.tsx";
-import Login from "./pages/Login.tsx";
-import DeadCodeAnalyzer from "./pages/DeadCodeAnalyzer.tsx";
+const Dashboard = lazy(() => import("./pages/Dashboard.tsx"));
+const RepositoryAnalysis = lazy(() => import("./pages/RepositoryAnalysis.tsx"));
+const Compatibility = lazy(() => import("./pages/Compatibility.tsx"));
+const ChangeAnalyzer = lazy(() => import("./pages/ChangeAnalyzer.tsx"));
+const AskCode = lazy(() => import("./pages/AskCode.tsx"));
+const Settings = lazy(() => import("./pages/Settings.tsx"));
+const NotFound = lazy(() => import("./pages/NotFound.tsx"));
+const Login = lazy(() => import("./pages/Login.tsx"));
+const DeadCodeAnalyzer = lazy(() => import("./pages/DeadCodeAnalyzer.tsx"));
+const OwnershipMap = lazy(() => import("./pages/OwnershipMap.tsx"));
 import { RepoAnalysisProvider } from "./context/RepoAnalysisContext";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 
-const queryClient = new QueryClient();
 
 const App = () => (
-  <QueryClientProvider client={queryClient}>
     <AuthProvider>
       <RepoAnalysisProvider>
         <TooltipProvider>
-          <Toaster />
-          <Sonner />
           <BrowserRouter>
+            <Suspense fallback={<p role="status" className="p-6">Loading view…</p>}>
             <Routes>
               <Route path="/login" element={<Login />} />
               <Route element={<AppLayout />}>
@@ -35,16 +31,16 @@ const App = () => (
               <Route path="/changes" element={<ChangeAnalyzer />} />
               <Route path="/ask" element={<AskCode />} />
               <Route path="/dead-code" element={<DeadCodeAnalyzer />} />
+              <Route path="/ownership" element={<OwnershipMap />} />
               <Route path="/settings" element={<Settings />} />
             </Route>
-            {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
             <Route path="*" element={<NotFound />} />
           </Routes>
+            </Suspense>
         </BrowserRouter>
       </TooltipProvider>
     </RepoAnalysisProvider>
   </AuthProvider>
-</QueryClientProvider>
 );
 
 export default App;

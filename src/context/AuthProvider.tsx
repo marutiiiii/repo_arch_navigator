@@ -1,37 +1,7 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from "react";
-
-const BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:5000";
-
-export interface Repo {
-  name: string;
-  full_name: string;
-  html_url: string;
-  description: string;
-  updated_at: string;
-  language: string;
-}
-
-export interface UserProfile {
-  name: string;
-  username: string;
-  avatar_url: string;
-}
-
-export interface AuthState {
-  logged_in: boolean;
-  provider: "github" | "google" | null;
-  profile: UserProfile | null;
-  repos: Repo[];
-  loading: boolean;
-}
-
-interface AuthContextValue extends AuthState {
-  checkAuth: () => Promise<void>;
-  logout: () => Promise<void>;
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null);
-
+import { AuthContext } from "./AuthShared";
+import type { AuthState } from "./AuthShared";
+const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [authState, setAuthState] = useState<AuthState>({
     logged_in: false,
@@ -43,7 +13,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const checkAuth = async () => {
     try {
-      const res = await fetch(`${BASE_URL}/auth/me`);
+      const res = await fetch(`${BASE_URL}/auth/me`, { credentials: "include" });
       if (res.ok) {
         const data = await res.json();
         setAuthState({
@@ -63,7 +33,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = async () => {
     try {
-      await fetch(`${BASE_URL}/auth/logout`, { method: "POST" });
+      const response = await fetch(`${BASE_URL}/auth/logout`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}" });
+      if (!response.ok) throw new Error("Logout failed");
+      sessionStorage.removeItem("navigator-analysis");
       setAuthState({
         logged_in: false,
         provider: null,
@@ -84,12 +56,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   );
-}
-
-export function useAuth() {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error("useAuth must be used within an AuthProvider");
-  }
-  return context;
 }

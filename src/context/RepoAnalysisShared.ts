@@ -1,11 +1,13 @@
 import { createContext, useContext, useState, ReactNode } from "react";
+import { setActiveSnapshot, Citation } from "@/lib/api";
 import type { AnalysisResult } from "@/lib/api";
 
 export interface ChatMessage {
   role: "user" | "ai";
   content: string;
   referenced_files?: string[];
-  timestamp: number;
+  timestamp: string;
+  citations?: Citation[];
 }
 
 interface RepoAnalysisContextValue {
@@ -19,22 +21,7 @@ interface RepoAnalysisContextValue {
   setChatHistory: (h: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => void;
 }
 
-const RepoAnalysisContext = createContext<RepoAnalysisContextValue | null>(null);
-
-export function RepoAnalysisProvider({ children }: { children: ReactNode }) {
-  const [result, setResult] = useState<AnalysisResult | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
-
-  return (
-    <RepoAnalysisContext.Provider
-      value={{ result, setResult, isLoading, setIsLoading, error, setError, chatHistory, setChatHistory }}
-    >
-      {children}
-    </RepoAnalysisContext.Provider>
-  );
-}
+export const RepoAnalysisContext = createContext<RepoAnalysisContextValue | null>(null);
 
 export function useRepoAnalysis() {
   const ctx = useContext(RepoAnalysisContext);

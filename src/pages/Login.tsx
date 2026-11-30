@@ -1,8 +1,8 @@
-import { Github, Globe, Box } from "lucide-react";
+import { Github, Globe } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
-const BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:5000";
+const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
 
 const Login = () => {
   const handleGithubLogin = () => {
@@ -20,18 +20,18 @@ const Login = () => {
       
       <Card className="relative w-full max-w-md border-border/60 shadow-elegant overflow-hidden bg-card/60 backdrop-blur-xl">
         <CardContent className="p-8 sm:p-10 flex flex-col items-center text-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-primary shadow-glow mb-6">
-            <Box className="h-8 w-8 text-white" />
-          </div>
+          <img src="/favicon.svg" alt="" className="mb-6 h-20 w-20 rounded-[1.4rem] shadow-glow" />
           
-          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl mb-2">
-            Welcome to RepoNav
+          <h1 className="mb-2 font-bold tracking-tight text-foreground">
+            <span className="block text-lg font-medium text-muted-foreground">Welcome to</span>
+            <span className="block text-2xl font-semibold leading-tight sm:text-[28px]">CODEMIRE</span>
           </h1>
           <p className="text-sm text-muted-foreground mb-8">
             Analyze architectures, dependencies, and ask AI questions about your repositories.
           </p>
 
           <div className="w-full space-y-4">
+            <Button variant="outline" className="w-full" onClick={() => { window.location.href = "/"; }}>Continue with a public repository</Button>
             <Button 
               size="lg" 
               className="w-full h-12 bg-foreground text-background hover:bg-foreground/90 font-medium"
@@ -58,7 +58,7 @@ const Login = () => {
           </div>
 
           <p className="mt-8 text-xs text-muted-foreground">
-            By authenticating, you allow RepoNav to fetch your public repositories for analysis.
+            By authenticating, you allow CODEMIRE to fetch your public repositories for analysis.
           </p>
         </CardContent>
       </Card>

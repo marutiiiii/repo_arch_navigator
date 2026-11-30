@@ -1,286 +1,70 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import * as Diff2Html from "diff2html";
+import "diff2html/bundles/css/diff2html.min.css";
+import { createTwoFilesPatch } from "diff";
 import { SectionHeader } from "@/components/SectionHeader";
-import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { EmptyState } from "@/components/states/EmptyState";
-import { Badge } from "@/components/ui/badge";
-import { Info, GitCommit, User, Clock, Plus, Minus, Pencil, GitCompareArrows, Loader2, AlertCircle, FileCode } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { ImpactGraph } from "@/components/repo/ImpactGraph";
 import { useRepoAnalysis } from "@/context/RepoAnalysisContext";
-import { getChanges, ChangeAnalysis } from "@/lib/api";
+import { getChanges, getScanHistory, type ChangeAnalysis, type ScanSummary } from "@/lib/api";
 
-import * as Diff2Html from 'diff2html';
-import 'diff2html/bundles/css/diff2html.min.css';
-import { createTwoFilesPatch } from 'diff';
-
-type Mode = "auto" | "manual";
-
-const ChangeAnalyzer = () => {
+type Mode = "commits" | "code";
+export default function ChangeAnalyzer() {
   const { result } = useRepoAnalysis();
-  const [mode, setMode] = useState<Mode>("auto");
+  const [mode, setMode] = useState<Mode>("commits");
+  const [base, setBase] = useState("");
+  const [target, setTarget] = useState("");
+  const [comparison, setComparison] = useState({base:"", target:""});
   const [data, setData] = useState<ChangeAnalysis | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const [manualBefore, setManualBefore] = useState("");
-  const [manualAfter, setManualAfter] = useState("");
-
+  const [error, setError] = useState("");
+  const [before, setBefore] = useState("");
+  const [after, setAfter] = useState("");
+  const [history, setHistory] = useState<ScanSummary[]>([]);
+  const [historyError, setHistoryError] = useState("");
+  const repoUrl = result?.repo_url;
+  const snapshotId = result?.snapshot_id;
   useEffect(() => {
-    if (mode === "manual" || !result?.repo_url) return;
-    
-    let mounted = true;
-    const fetchChanges = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const changes = await getChanges(result.repo_url);
-        if (mounted) setData(changes);
-      } catch (e: unknown) {
-        if (mounted) setError(e instanceof Error ? e.message : "Failed to load git changes.");
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-    fetchChanges();
-
-    return () => { mounted = false; };
-  }, [mode, result?.repo_url]);
-
-  const added = mode === "auto" ? (data?.stats.added.toString() || "—") : "—";
-  const removed = mode === "auto" ? (data?.stats.removed.toString() || "—") : "—";
-  const modified = mode === "auto" ? (data?.stats.modified.toString() || "—") : "—";
-
-  // Generate Git compatible diff patch from manual input
-  let diffHtml = "";
-  if (mode === "auto" && data?.diff_raw) {
-    try {
-      diffHtml = Diff2Html.html(data.diff_raw, {
-        drawFileList: true,
-        matching: 'lines',
-        outputFormat: 'side-by-side'
-      });
-    } catch {
-       diffHtml = "<p class='text-destructive'>Error parsing diff data.</p>";
-    }
-  } else if (mode === "manual" && (manualBefore || manualAfter)) {
-    try {
-      const patch = createTwoFilesPatch('Previous Code', 'Current Code', manualBefore, manualAfter);
-      diffHtml = Diff2Html.html(patch, {
-        drawFileList: false,
-        matching: 'lines',
-        outputFormat: 'side-by-side'
-      });
-    } catch {
-       diffHtml = "<p class='text-destructive'>Error parsing manual diff data.</p>";
-    }
-  }
-
-  return (
-    <div className="space-y-6 pb-12">
-      <SectionHeader
-        title="Change Analyzer"
-        description="Compare changes between commits with a GitHub-style side-by-side diff viewer."
-      />
-
-      {/* Mode Selector */}
-      <div className="inline-flex w-full max-w-md rounded-xl border border-border bg-card p-1 shadow-sm">
-        {([
-          { id: "auto", label: "Auto Detect Repository Changes" },
-          { id: "manual", label: "Manual Text Compare" },
-        ] as const).map((m) => (
-          <button
-            key={m.id}
-            onClick={() => setMode(m.id)}
-            className={cn(
-              "flex-1 rounded-lg px-4 py-2 text-sm font-medium transition-smooth",
-              mode === m.id
-                ? "bg-gradient-primary text-primary-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {m.label}
-          </button>
-        ))}
-      </div>
-
-      {!result && mode === "auto" && (
-        <EmptyState
-          icon={GitCommit}
-          title="No Repository Selected"
-          description="Analyze a repository on the Dashboard first to view automated commit changes."
-        />
-      )}
-
-      {loading && mode === "auto" && (
-        <div className="flex items-center gap-2 text-sm text-foreground font-medium p-4 border border-border bg-card rounded-lg shadow-sm">
-          <Loader2 className="h-5 w-5 animate-spin text-primary" />
-          Analyzing raw git history and parsing Unified Diff...
-        </div>
-      )}
-
-      {error && mode === "auto" && (
-         <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive flex items-center gap-2">
-           <AlertCircle className="h-4 w-4" />
-           {error}
-         </div>
-      )}
-
-      {/* Auto-mode commit info card */}
-      {mode === "auto" && data && !loading && (
-        <Card className="border-border/60">
-          <CardContent className="p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-                  <GitCommit className="h-4 w-4" />
-                </div>
-                <h3 className="text-sm font-semibold text-foreground">Latest Commit Information</h3>
-              </div>
-              <Badge variant="secondary" className="text-[10px]">HEAD</Badge>
-            </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="rounded-lg border border-border bg-muted/30 p-4">
-                <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-muted-foreground mb-2">
-                  <GitCommit className="h-3.5 w-3.5" /> Commit Message
-                </div>
-                <p className="truncate text-sm font-medium text-foreground" title={data.commit.message}>
-                  {data.commit.message || "—"}
-                </p>
-              </div>
-              <div className="rounded-lg border border-border bg-muted/30 p-4">
-                <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-muted-foreground mb-2">
-                  <User className="h-3.5 w-3.5" /> Author
-                </div>
-                <p className="truncate text-sm font-medium text-foreground" title={data.commit.author}>
-                  {data.commit.author || "—"}
-                </p>
-              </div>
-              <div className="rounded-lg border border-border bg-muted/30 p-4">
-                <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-muted-foreground mb-2">
-                  <Clock className="h-3.5 w-3.5" /> Timestamp
-                </div>
-                <p className="truncate text-sm font-medium text-foreground" title={data.commit.timestamp}>
-                  {data.commit.timestamp || "—"}
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {mode === "manual" && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <Card className="border-border/60">
-            <CardContent className="p-5">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-foreground flex items-center gap-2"><FileCode className="h-4 w-4"/> Previous Code</h3>
-                <Badge variant="secondary" className="text-[10px]">before</Badge>
-              </div>
-              <Textarea
-                value={manualBefore}
-                onChange={(e) => setManualBefore(e.target.value)}
-                placeholder="Paste the previous version of your code here..."
-                className="min-h-[200px] resize-none font-mono text-xs leading-relaxed bg-muted/30 p-4"
-              />
-            </CardContent>
-          </Card>
-
-          <Card className="border-border/60">
-            <CardContent className="p-5">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-foreground flex items-center gap-2"><FileCode className="h-4 w-4"/> Current Code</h3>
-                <Badge variant="secondary" className="text-[10px]">after</Badge>
-              </div>
-              <Textarea
-                value={manualAfter}
-                onChange={(e) => setManualAfter(e.target.value)}
-                placeholder="Paste the updated version of your code here..."
-                className="min-h-[200px] resize-none font-mono text-xs leading-relaxed bg-muted/30 p-4"
-              />
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {(mode === "manual" || (mode === "auto" && data)) && !loading && (
-        <>
-          {mode === "auto" && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <SummaryCard label="Added Lines" icon={Plus} tone="success" symbol="+" value={added} />
-              <SummaryCard label="Removed Lines" icon={Minus} tone="destructive" symbol="−" value={removed} />
-              <SummaryCard label="Modified Lines" icon={Pencil} tone="warning" symbol="✏️" value={modified} />
-            </div>
-          )}
-
-          {/* New GitHub Clone Diff Viewer */}
-          <Card className="border-border/60 shadow-elegant overflow-hidden bg-background">
-            <CardContent className="p-0">
-              <div className="border-b border-border bg-muted/20 px-5 py-4 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-primary text-primary-foreground shadow-glow">
-                    <GitCompareArrows className="h-4 w-4" />
-                  </div>
-                  <h3 className="text-sm font-semibold text-foreground">GitHub Native Diff Viewer</h3>
-                </div>
-                <Badge variant="outline" className="text-[10px] border-primary/20 text-primary bg-primary/5">side-by-side</Badge>
-              </div>
-              
-              <div className="p-1">
-                {diffHtml ? (
-                  /* diff2html renders its UI inherently mapped to full-width containers */
-                  /* We apply global overrides nicely via CSS or inherent scopes */
-                  <div 
-                    className="w-full text-xs font-mono diff2html-wrapper"
-                    dangerouslySetInnerHTML={{ __html: diffHtml }} 
-                  />
-                ) : (
-                  <div className="p-12 text-center">
-                    <EmptyState
-                      icon={GitCompareArrows}
-                      title="No Code Differences"
-                      description={mode === "manual" ? "Paste code in both textareas above to render a diff." : "There are no detectable modifications in this commit."}
-                      className="border-none bg-transparent"
-                    />
-                  </div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        </>
-      )}
-    </div>
-  );
-};
-
-interface SummaryCardProps {
-  label: string;
-  symbol: string;
-  icon: React.ComponentType<{ className?: string }>;
-  tone: "success" | "destructive" | "warning";
-  value: string;
+    if (!repoUrl || mode !== "commits") return;
+    let active = true;
+    setData(null); setLoading(true); setError("");
+    getChanges(repoUrl, comparison.base, comparison.target).then(value => {if (active) setData(value);})
+      .catch(e => {if (active) setError(e instanceof Error ? e.message : "Comparison failed.");})
+      .finally(() => {if (active) setLoading(false);});
+    return () => {active = false;};
+  }, [repoUrl, snapshotId, mode, comparison]);
+  useEffect(() => {
+    if (!repoUrl) return;
+    let active = true;
+    getScanHistory(repoUrl).then(value => {if (active) setHistory(value.scans);})
+      .catch(e => {if (active) setHistoryError(e instanceof Error ? e.message : "History unavailable.");});
+    return () => {active = false;};
+  }, [repoUrl, snapshotId]);
+  const patch = mode === "code" ? createTwoFilesPatch("Previous", "Current", before, after) : data?.diff_raw;
+  const diffHtml = useMemo(() => {
+    try { return patch ? Diff2Html.html(patch, {drawFileList:true, matching:"lines", outputFormat:"side-by-side"}) : ""; }
+    catch { return ""; }
+  }, [patch]);
+  return <div className="space-y-6 pb-10">
+    <SectionHeader title="Change Analyzer" description="Compare commits or paste code to review changes and their evidence." />
+    <div role="group" aria-label="Comparison mode" className="flex flex-wrap gap-2"><Button variant={mode === "commits" ? "default" : "outline"} aria-pressed={mode === "commits"} onClick={() => setMode("commits")}>Compare commits</Button><Button variant={mode === "code" ? "default" : "outline"} aria-pressed={mode === "code"} onClick={() => setMode("code")}>Compare code</Button></div>
+    {mode === "code" ? <section className="space-y-3"><h2 className="text-lg font-semibold">Manual comparison</h2><div className="grid gap-3 lg:grid-cols-2"><label className="space-y-2 text-sm font-medium">Previous code<Textarea aria-label="Previous code" value={before} onChange={e => setBefore(e.target.value)} className="min-h-48 font-mono text-sm" /></label><label className="space-y-2 text-sm font-medium">Current code<Textarea aria-label="Current code" value={after} onChange={e => setAfter(e.target.value)} className="min-h-48 font-mono text-sm" /></label></div>{before || after ? <details open className="rounded-lg border p-4"><summary className="cursor-pointer font-medium">Code diff</summary><div className="mt-3 overflow-x-auto" dangerouslySetInnerHTML={{__html:diffHtml}} /></details> : <p className="text-sm text-muted-foreground">Paste both versions to see their differences.</p>}</section> : <>
+      {!repoUrl ? <p>Analyze a repository before comparing commits.</p> : <>
+        <form className="rounded-lg border bg-card p-4 space-y-3" onSubmit={e => {e.preventDefault(); setComparison({base:base.trim(), target:target.trim()});}}><h2 className="font-semibold">Compare repository commits</h2><div className="grid gap-3 sm:grid-cols-2"><label className="space-y-1 text-sm">Base commit<Input aria-label="Base commit" placeholder="Defaults to target?s parent" value={base} onChange={e => setBase(e.target.value)} className="font-mono text-sm" /></label><label className="space-y-1 text-sm">Target commit<Input aria-label="Target commit" placeholder="Defaults to analyzed commit" value={target} onChange={e => setTarget(e.target.value)} className="font-mono text-sm" /></label></div><Button type="submit" disabled={loading}>Compare commits</Button></form>
+        {loading && <p role="status">Comparing snapshots?</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {data && !loading && <><section className="rounded-lg border bg-card p-4 space-y-2"><h2 className="text-lg font-semibold">Comparison summary</h2><p className="text-sm break-words">{data.commit.message} ? {data.commit.author}</p><p className="font-mono text-xs text-muted-foreground break-all">{data.base_commit?.slice(0, 12) || "No base"} ? {data.target_commit.slice(0, 12)}</p><div className="flex flex-wrap gap-3 text-sm"><span>{data.stats.modified} files changed</span><span>{data.stats.added} lines added</span><span>{data.stats.removed} lines removed</span></div></section>
+          <section className="space-y-3"><h2 className="text-lg font-semibold">Key findings</h2>{data.new_cycles.length > 0 ? <p className="rounded-md border p-3 text-sm">New cycles: {data.new_cycles.map(c => c.join(" ? ")).join("; ")}</p> : <p className="text-sm text-muted-foreground">No new resolved dependency cycles found.</p>}
+            <div className="grid gap-3 sm:grid-cols-2">{data.architecture_timeline?.map(point => <div key={point.commit} className="rounded-md border p-3 text-sm"><p className="font-mono">{point.commit.slice(0, 12)}</p><p>{point.files} files ? {point.dependencies} dependencies ? {point.cycles} cycles ? {point.violations} rule violations</p></div>)}</div>
+            <h3 className="font-medium">Suggested tests</h3><p className="text-sm text-muted-foreground">Based on resolved imports; tests have not been run.</p>{!data.recommended_tests?.length && <p className="text-sm">No tests identified from the dependency graph.</p>}{data.recommended_tests?.map(test => <div key={test.file} className="rounded-md border p-3 text-sm"><strong className="break-all font-mono">{test.file}</strong><p>{test.reason}</p>{test.evidence.map((item,i) => <p key={i} className="break-all text-xs text-muted-foreground">{item.evidence_snapshot}: {item.path.join(" ? ")}</p>)}</div>)}
+          </section>
+          <details className="rounded-lg border p-4"><summary className="cursor-pointer font-medium">Impact graph</summary><div className="mt-3"><ImpactGraph changed={data.changed_files} paths={data.impacts.flatMap(item => item.evidence.map(e => e.path))} /></div></details>
+          <details className="rounded-lg border p-4"><summary className="cursor-pointer font-medium">Code diff</summary><div className="mt-3 overflow-x-auto" dangerouslySetInnerHTML={{__html:diffHtml}} /><details className="mt-3"><summary className="cursor-pointer text-sm">Raw unified diff</summary><pre className="mt-2 max-h-80 overflow-auto text-xs">{data.diff_raw || "No textual diff available."}</pre></details></details>
+          <details className="rounded-lg border p-4"><summary className="cursor-pointer font-medium">Scope and limitations</summary><ul className="mt-2 list-disc pl-5 text-sm">{data.limitations.map(item => <li key={item}>{item}</li>)}</ul></details>
+        </>}
+        <details className="rounded-lg border p-4"><summary className="cursor-pointer font-medium">Saved scan history ({history.length})</summary>{historyError && <p role="alert">{historyError}</p>}{!history.length && !historyError && <p className="mt-2 text-sm text-muted-foreground">No saved scans yet.</p>}<div className="mt-3 space-y-2">{history.map((item,i) => <div key={`${item.commit}-${i}`} className="flex flex-wrap items-center justify-between gap-2 border-b pb-2 text-sm"><div><p>{new Date(item.scanned_at*1000).toLocaleString()} ? <span className="font-mono">{item.commit.slice(0,8)}</span></p><p className="text-muted-foreground">{item.files} files ? {item.dependencies} dependencies ? {item.violations} violations</p></div><div className="flex gap-1"><Button size="sm" variant="outline" onClick={() => setBase(item.commit)}>Use as base</Button><Button size="sm" variant="outline" onClick={() => setTarget(item.commit)}>Use as target</Button></div></div>)}</div></details>
+      </>}
+    </>}
+  </div>;
 }
-
-const toneStyles: Record<SummaryCardProps["tone"], string> = {
-  success: "bg-success/10 text-success border-success/20",
-  destructive: "bg-destructive/10 text-destructive border-destructive/20",
-  warning: "bg-warning/15 text-warning border-warning/20",
-};
-
-const SummaryCard = ({ label, symbol, icon: Icon, tone, value }: SummaryCardProps) => (
-  <Card className={cn("border bg-card/60", toneStyles[tone])}>
-    <CardContent className="p-4">
-      <div className="flex items-center justify-between">
-        <p className="text-[11px] font-semibold uppercase tracking-wider opacity-80">{label}</p>
-        <div className="opacity-90">
-          <Icon className="h-4 w-4" />
-        </div>
-      </div>
-      <div className="mt-3 flex items-baseline gap-2">
-        <span className="text-2xl font-bold">{value}</span>
-        <span className="text-sm font-medium opacity-70">{symbol}</span>
-      </div>
-    </CardContent>
-  </Card>
-);
-
-export default ChangeAnalyzer;

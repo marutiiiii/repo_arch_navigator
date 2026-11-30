@@ -4,39 +4,26 @@ import { cn } from "@/lib/utils";
 import { useRepoAnalysis } from "@/context/RepoAnalysisContext";
 import type { FileTreeNode } from "@/lib/api";
 
-const placeholderTree: FileTreeNode[] = [
-  {
-    name: "src",
-    type: "folder",
-    children: [
-      { name: "components", type: "folder", children: [] },
-      { name: "pages", type: "folder", children: [] },
-      { name: "index.tsx", type: "file" },
-    ],
-  },
-  { name: "public", type: "folder", children: [] },
-  { name: "package.json", type: "file" },
-  { name: "README.md", type: "file" },
-];
-
 interface TreeItemProps {
   node: FileTreeNode;
   depth?: number;
+  parentPath?: string;
   onSelect?: (name: string) => void;
   selectedFile?: string;
 }
 
-const TreeItem = ({ node, depth = 0, onSelect, selectedFile }: TreeItemProps) => {
+const TreeItem = ({ node, depth = 0, parentPath = "", onSelect, selectedFile }: TreeItemProps) => {
   const [open, setOpen] = useState(depth < 1);
+  const path = parentPath ? `${parentPath}/${node.name}` : node.name;
   const isFolder = node.type === "folder";
-  const isSelected = !isFolder && node.name === selectedFile;
+  const isSelected = !isFolder && path === selectedFile;
 
   return (
     <div>
       <button
         onClick={() => {
           if (isFolder) setOpen(!open);
-          else onSelect?.(node.name);
+          else onSelect?.(path);
         }}
         className={cn(
           "group flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-sm transition-smooth",
@@ -69,6 +56,7 @@ const TreeItem = ({ node, depth = 0, onSelect, selectedFile }: TreeItemProps) =>
               key={child.name}
               node={child}
               depth={depth + 1}
+              parentPath={path}
               onSelect={onSelect}
               selectedFile={selectedFile}
             />
@@ -86,10 +74,11 @@ interface FileTreeProps {
 
 export const FileTree = ({ onFileSelect, selectedFile }: FileTreeProps) => {
   const { result } = useRepoAnalysis();
-  const tree = result?.file_tree ?? placeholderTree;
+  const tree = result?.file_tree ?? [];
 
   return (
     <div className="space-y-0.5">
+      {!result && <p className="text-sm text-muted-foreground">Analyze a repository to see its files.</p>}
       {tree.map((node) => (
         <TreeItem
           key={node.name}

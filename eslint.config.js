@@ -9,6 +9,9 @@ export default tseslint.config(
     ignores: [
       "dist",
       "backend/repos/**",   // cloned third-party repos – not our code
+      "backend/.navigator/**",
+      "backend/.venv-security/**",
+      ".tmp/**",
       "tailwind.config.ts", // uses require() intentionally for plugins
     ],
   },
@@ -24,7 +27,9 @@ export default tseslint.config(
       "react-refresh": reactRefresh,
     },
     rules: {
-      ...reactHooks.configs.recommended.rules,
+      // Preserve the existing Hooks checks; React Compiler adoption is separate.
+      "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "warn",
       "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
       "@typescript-eslint/no-unused-vars": "off",
       // shadcn UI auto-generated files use `any` in layout helpers — warn only
