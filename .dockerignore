@@ -1,5 +1,11 @@
+.git
+.env
+.env.*
 node_modules
 dist
-.git
-.env.local
-.vercel
+backend/.navigator
+backend/tests/.tmp
+backend/.env
+backend/node_modules
+backend/.venv-security
+.tmp

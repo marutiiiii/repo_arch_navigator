@@ -1,0 +1,212 @@
+{
+  "scope": "Four synthetic fixtures; not real-world accuracy or LLM-answer evaluation.",
+  "python": "3.12.6",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "results": [
+    {
+      "name": "python_import_chain",
+      "files": 3,
+      "analysis_seconds": 0.014656,
+      "dependencies": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "true_positives": 2,
+        "predicted": 2,
+        "expected": 2
+      },
+      "impact": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "true_positives": 2,
+        "predicted": 2,
+        "expected": 2
+      },
+      "retrieval": [
+        {
+          "question": "How does checkout save?",
+          "relevant": [
+            "service.py",
+            "store.py"
+          ],
+          "legacy_prefix": {
+            "precision": 0.6666666666666666,
+            "recall": 1.0,
+            "true_positives": 2,
+            "predicted": 3,
+            "expected": 2,
+            "seconds": 0.000561
+          },
+          "keyword": {
+            "precision": 0.6666666666666666,
+            "recall": 1.0,
+            "true_positives": 2,
+            "predicted": 3,
+            "expected": 2,
+            "seconds": 0.000853
+          },
+          "graph": {
+            "precision": 0.6666666666666666,
+            "recall": 1.0,
+            "true_positives": 2,
+            "predicted": 3,
+            "expected": 2,
+            "seconds": 9.1e-05
+          }
+        }
+      ]
+    },
+    {
+      "name": "typescript_alias_barrel",
+      "files": 4,
+      "analysis_seconds": 0.31918,
+      "dependencies": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "true_positives": 2,
+        "predicted": 2,
+        "expected": 2
+      },
+      "impact": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "true_positives": 2,
+        "predicted": 2,
+        "expected": 2
+      },
+      "retrieval": [
+        {
+          "question": "Where is invoice implemented?",
+          "relevant": [
+            "src/lib/invoice.ts"
+          ],
+          "legacy_prefix": {
+            "precision": 0.3333333333333333,
+            "recall": 1.0,
+            "true_positives": 1,
+            "predicted": 3,
+            "expected": 1,
+            "seconds": 6.8e-05
+          },
+          "keyword": {
+            "precision": 0.3333333333333333,
+            "recall": 1.0,
+            "true_positives": 1,
+            "predicted": 3,
+            "expected": 1,
+            "seconds": 0.000583
+          },
+          "graph": {
+            "precision": 0.3333333333333333,
+            "recall": 1.0,
+            "true_positives": 1,
+            "predicted": 3,
+            "expected": 1,
+            "seconds": 3.9e-05
+          }
+        }
+      ]
+    },
+    {
+      "name": "duplicate_names",
+      "files": 3,
+      "analysis_seconds": 0.24473,
+      "dependencies": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "true_positives": 1,
+        "predicted": 1,
+        "expected": 1
+      },
+      "impact": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "true_positives": 1,
+        "predicted": 1,
+        "expected": 1
+      },
+      "retrieval": [
+        {
+          "question": "render web",
+          "relevant": [
+            "web/util.ts"
+          ],
+          "legacy_prefix": {
+            "precision": 0.5,
+            "recall": 1.0,
+            "true_positives": 1,
+            "predicted": 2,
+            "expected": 1,
+            "seconds": 5e-05
+          },
+          "keyword": {
+            "precision": 0.5,
+            "recall": 1.0,
+            "true_positives": 1,
+            "predicted": 2,
+            "expected": 1,
+            "seconds": 0.000476
+          },
+          "graph": {
+            "precision": 0.5,
+            "recall": 1.0,
+            "true_positives": 1,
+            "predicted": 2,
+            "expected": 1,
+            "seconds": 4e-05
+          }
+        }
+      ]
+    },
+    {
+      "name": "late_function",
+      "files": 1,
+      "analysis_seconds": 0.001891,
+      "dependencies": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "true_positives": 0,
+        "predicted": 0,
+        "expected": 0
+      },
+      "impact": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "true_positives": 0,
+        "predicted": 0,
+        "expected": 0
+      },
+      "retrieval": [
+        {
+          "question": "reconcile invoice",
+          "relevant": [
+            "app.py"
+          ],
+          "legacy_prefix": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "true_positives": 0,
+            "predicted": 0,
+            "expected": 1,
+            "seconds": 0.000129
+          },
+          "keyword": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "true_positives": 1,
+            "predicted": 1,
+            "expected": 1,
+            "seconds": 0.000672
+          },
+          "graph": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "true_positives": 1,
+            "predicted": 1,
+            "expected": 1,
+            "seconds": 0.000322
+          }
+        }
+      ]
+    }
+  ]
+}
